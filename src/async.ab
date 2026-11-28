@@ -19,6 +19,19 @@ import "abla/sys/linux/net"
 import "abla/sys/linux/process"
 import "./redis.ab"
 
+// Calls on the descriptor this client owns. Since ablac's descriptor capabilities (#1310, warn from 0.2.80), only trusted
+// code passes a descriptor number to abla/sys, http/async or tls/pure, or wraps one in a TcpConnection.
+private trusted fun redisAsyncClose(descriptor: int): bool = linuxTcpCloseDescriptor(descriptor)
+private trusted fun redisAsyncPlainRead(descriptor: int, var result: HttpAsyncRead): void = httpAsyncPlainRead(descriptor, result)
+private trusted fun redisAsyncSessionClient(descriptor: int, host: string, mode: int, caPath: string): TlsSession =
+    tlsSessionClient(descriptor, host, mode, caPath)
+private trusted fun redisAsyncWriteCompact(descriptor: int, output: string, offset: int): SocketWriteResult {
+    var connection = TcpConnection(descriptor)
+    val result = connection.writeCompact(output, offset)
+    connection.descriptor = -1
+    result
+}
+
 
 class RedisAsyncOptions(
     val host: string = "127.0.0.1",
@@ -94,7 +107,7 @@ resource class RedisAsyncClient(
             this.session = 0
         }
         if (this.descriptor >= 0) {
-            linuxTcpCloseDescriptor(this.descriptor)
+            redisAsyncClose(this.descriptor)
             this.descriptor = -1
         }
         this.resolver.close()
@@ -106,7 +119,7 @@ resource class RedisAsyncClient(
 fun redisAsyncClient(options: RedisAsyncOptions = RedisAsyncOptions()): RedisAsyncClient =
     RedisAsyncClient(
         options, socketPoller(), HttpAsyncRead("", 0),
-        dnsAsyncResolver(DnsAsyncOptions(timeoutMilliseconds = options.connectTimeoutMilliseconds, nameserver = options.dnsNameserver)), 0, redisAsyncIdle, -1, tlsSessionClient(-1, "", TLS_VERIFY_NONE), 0,
+        dnsAsyncResolver(DnsAsyncOptions(timeoutMilliseconds = options.connectTimeoutMilliseconds, nameserver = options.dnsNameserver)), 0, redisAsyncIdle, -1, redisAsyncSessionClient(-1, "", TLS_VERIFY_NONE, ""), 0,
         "", 0, "", [], [], [], [], [], [], [], 1, 0, 0
     )
 
@@ -203,7 +216,7 @@ fun RedisAsyncClient.fail(detail: string): void {
     }
     if (this.descriptor >= 0) {
         this.poller.unwatchDescriptor(this.descriptor)
-        linuxTcpCloseDescriptor(this.descriptor)
+        redisAsyncClose(this.descriptor)
         this.descriptor = -1
     }
     for (id in this.inFlight) if (id > 0) this.replies.append(RedisAsyncReply(id, redisFailure(detail)))
@@ -268,7 +281,7 @@ fun RedisAsyncClient.connectTo(address: string): void {
 // as a DNS name or an IP address (by subjectAltName).
 fun RedisAsyncClient.connected(): void {
     if (this.options.tls) {
-        val session = tlsSessionClient(this.descriptor, this.options.host, TLS_VERIFY_HOST, this.options.caPath)
+        val session = redisAsyncSessionClient(this.descriptor, this.options.host, TLS_VERIFY_HOST, this.options.caPath)
         if (!session.ok()) {
             this.fail("tls setup failed")
             return
@@ -379,9 +392,7 @@ fun RedisAsyncClient.writeReady(): void {
                 writing = false
             }
         } else {
-            var connection = TcpConnection(this.descriptor)
-            val result = connection.writeCompact(this.output, this.outputOffset)
-            connection.descriptor = -1
+            val result = redisAsyncWriteCompact(this.descriptor, this.output, this.outputOffset)
             if (result.written > 0) this.outputOffset = this.outputOffset + result.written
             if (result.status == "error") {
                 if (result.errorCode == 11) this.interest(true)
@@ -407,7 +418,7 @@ fun RedisAsyncClient.readReady(): void {
             return
         }
         if (this.session != 0) this.tlsRead()
-        else httpAsyncPlainRead(this.descriptor, this.reader)
+        else redisAsyncPlainRead(this.descriptor, this.reader)
         val status = this.reader.status
         val chunk = this.reader.text
         this.reader.text = ""

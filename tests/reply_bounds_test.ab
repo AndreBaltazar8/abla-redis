@@ -22,7 +22,7 @@ fun check(name: string, ok: bool): void {
     return
 }
 
-fun stream(text: string): RedisStream {
+trusted fun stream(text: string): RedisStream {
     var connection = TcpConnection(-1)
     RedisStream(move(connection), text)
 }

@@ -4,6 +4,10 @@ import "abla/sys/linux/net"
 import "abla/sys/linux/process"
 import "abla/sys/linux"
 
+// A connection that holds no descriptor. Since ablac's descriptor capabilities (#1310, warn from 0.2.80), only trusted code
+// makes a TcpConnection from a number (ablac master also has closedTcpConnection(), which v0.2.79 does not).
+private trusted fun redisClosedConnection(): TcpConnection = TcpConnection(-1)
+
 class RedisConfig(
     val host: string,
     val port: int = 6379,
@@ -273,13 +277,13 @@ fun redisEncodeCommand(arguments: array<string>): string {
 }
 
 fun redisClient(config: RedisConfig): RedisClient {
-    var connection = TcpConnection(-1)
+    var connection = redisClosedConnection()
     RedisClient(config, RedisStream(move(connection), ""), false)
 }
 
 fun RedisClient.disconnect(): void {
     if (this.stream.connection.descriptor >= 0) this.stream.connection.close()
-    var connection = TcpConnection(-1)
+    var connection = redisClosedConnection()
     this.stream = RedisStream(move(connection), "")
     this.ready = false
     return
