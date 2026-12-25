@@ -22,6 +22,9 @@ import "./redis.ab"
 // Calls on the descriptor this client owns. Since ablac's descriptor capabilities (#1310, warn from 0.2.80), only trusted
 // code passes a descriptor number to abla/sys, http/async or tls/pure, or wraps one in a TcpConnection.
 private trusted fun redisAsyncClose(descriptor: int): bool = linuxTcpCloseDescriptor(descriptor)
+// Only for the live socket returned by httpAsyncConnect when its readiness
+// event matches this client's connecting descriptor. SO_ERROR clears on read.
+private trusted fun redisAsyncConnectError(descriptor: int): int = httpAsyncSocketError(descriptor)
 private trusted fun redisAsyncPlainRead(descriptor: int, var result: HttpAsyncRead): void = httpAsyncPlainRead(descriptor, result)
 private trusted fun redisAsyncSessionClient(descriptor: int, host: string, mode: int, caPath: string): TlsSession =
     tlsSessionClient(descriptor, host, mode, caPath)
@@ -490,7 +493,7 @@ fun RedisAsyncClient.parse(): void {
 fun RedisAsyncClient.socketReady(readable: bool, writable: bool, failed: bool): void {
     if (this.state == redisAsyncConnecting) {
         if (writable || failed) {
-            val error = httpAsyncSocketError(this.descriptor)
+            val error = redisAsyncConnectError(this.descriptor)
             if (error != 0) this.fail("connect failed (errno $error)")
             else this.connected()
         }

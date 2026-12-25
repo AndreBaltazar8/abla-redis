@@ -37,6 +37,26 @@ fun check(name: string, ok: bool): void {
     return
 }
 
+// The child has been reaped. Connect to its now closed loopback port.
+fun checkRefusal(port: int): void {
+    var client = redisAsyncClient(RedisAsyncOptions("127.0.0.1", port, reconnectWaitMilliseconds = 10000))
+    client.command(["PING"])
+    val deadline = linuxMonotonicMilliseconds() + 3000
+    var failuresSeen = 0
+    while (failuresSeen == 0 && linuxMonotonicMilliseconds() < deadline) {
+        client.step(10)
+        for (event in client.takeEvents()) {
+            check("refused socket never connects", event.kind != "connected")
+            if (event.kind == "error") {
+                failuresSeen = failuresSeen + 1
+                check("connection refused: ${event.detail}", event.detail == "connect failed (errno 111)" || event.detail == "connect failed (errno 61)")
+            }
+        }
+    }
+    check("one error event", failuresSeen == 1)
+    return
+}
+
 trusted fun main: int {
     if(linuxArgument(0)=="server") return server()
     val parent=linuxProcessId()
@@ -67,6 +87,7 @@ trusted fun main: int {
     linuxSyscall2(62,child.process,9)
     linuxWaitProcess(child.process)
     Path(ready).remove()
+    if (port > 0) checkRefusal(port)
     if(failures==0) println("ok read budget")
     if(failures==0) 0 else 1
 }
