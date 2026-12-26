@@ -22,6 +22,9 @@ C wrapper, or sidecar.
 
 ## Import
 
+For the GitHub import, review the locked socket helpers before granting
+`abla-redis = ["trusted.native"]` under `[dependencyCompileCapabilities]` in your app’s `abla.toml`.
+
 ```abla
 import github("AndreBaltazar8/abla-redis")
 ```
@@ -52,6 +55,7 @@ For a service loop that must never block, use the async client:
 
 ```abla
 import "../../abla-redis/src/async.ab"
+import "abla/io"
 
 fun main: int {
     var cache = redisAsyncClient(redisAsyncOptionsFromEnvironment())
